@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { config, mqttTopics } from '../config';
+import { useToast } from '../components/Toaster';
 import { useApp } from '../context/AppContext';
 import { ApiError } from '../services/api';
 import type { UserProfile } from '../types';
 
 export function ProfilePage() {
-  const { session, api, mqttState } = useApp();
+  const { session, api, mqttState, mqttDetail, deviceOnline } = useApp();
+  const toast = useToast();
 
   const nameInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -15,7 +17,6 @@ export function ProfilePage() {
   const [saving, setSaving] = useState(false);
   const [nameError, setNameError] = useState('');
   const [error, setError] = useState('');
-  const [success, setSuccess] = useState('');
 
   const isDirty = profile !== null && name.trim() !== profile.name.trim();
 
@@ -52,8 +53,6 @@ export function ProfilePage() {
 
   const handleSave = async (e: FormEvent) => {
     e.preventDefault();
-    setError('');
-    setSuccess('');
 
     const trimmed = name.trim();
     if (!trimmed) {
@@ -65,17 +64,19 @@ export function ProfilePage() {
     setNameError('');
     setSaving(true);
     try {
-      // Sends only { name } per API rules
       const updated = await api.updateMe(trimmed);
-      setProfile(updated);
+      setProfile((prev) => ({ ...updated, departmentId: updated.departmentId || prev?.departmentId || '' }));
       setName(updated.name);
-      setSuccess('Tu nombre se guardó correctamente.');
+      toast.success('Perfil actualizado', { description: 'Tu nombre se guardó correctamente.' });
     } catch (err) {
-      if (err instanceof ApiError && err.status === 403) {
-        setError('No tienes permiso para modificar ese campo.');
-      } else {
-        setError(err instanceof Error ? err.message : 'No pudimos guardar los cambios.');
-      }
+      toast.error('No pudimos guardar los cambios', {
+        description:
+          err instanceof ApiError && err.status === 403
+            ? 'No tienes permiso para modificar ese campo.'
+            : err instanceof Error
+            ? err.message
+            : undefined,
+      });
     } finally {
       setSaving(false);
     }
@@ -93,18 +94,35 @@ export function ProfilePage() {
         {isDirty && <span className="badge badge-warn">Cambios sin guardar</span>}
       </div>
 
-      <div aria-live="polite" aria-atomic="true">
-        {error && (
-          <div className="alert alert-danger" role="alert">
-            {error}
-          </div>
-        )}
-        {success && (
-          <div className="alert alert-ok" role="status">
-            {success}
-          </div>
-        )}
-      </div>
+      {error && (
+        <div className="alert alert-danger" role="alert">
+          <span>{error}</span>
+          <button type="button" className="btn btn-sm" onClick={() => void loadProfile()}>
+            Reintentar
+          </button>
+        </div>
+      )}
+
+      <section className="card profile-hero">
+        <div className="avatar" aria-hidden="true">
+          {(profile?.name || session.email || '?').trim().charAt(0).toUpperCase()}
+        </div>
+        <div className="min-w-0">
+          {loading && !profile ? (
+            <div className="stack-3">
+              <div className="skeleton" style={{ height: 18, width: 160 }} />
+              <div className="skeleton" style={{ height: 14, width: 220 }} />
+            </div>
+          ) : (
+            <>
+              <div className="profile-name truncate">{profile?.name || 'Residente'}</div>
+              <div className="profile-meta truncate">
+                {profile?.email ?? session.email} · Dpto. {profile?.departmentId || session.department || '—'}
+              </div>
+            </>
+          )}
+        </div>
+      </section>
 
       <section className="card">
         <form onSubmit={handleSave} noValidate className="stack-4">
@@ -122,7 +140,6 @@ export function ProfilePage() {
               onChange={(e) => {
                 setName(e.target.value);
                 if (nameError) setNameError('');
-                if (success) setSuccess('');
               }}
               aria-invalid={Boolean(nameError)}
               disabled={loading || saving}
@@ -141,7 +158,7 @@ export function ProfilePage() {
                 id="profileDept"
                 className="input tabular"
                 type="text"
-                value={profile?.departmentId ?? session.department}
+                value={profile?.departmentId || session.department || 'Sin asignar'}
                 disabled
               />
               <span className="field-hint">Asignado por administración.</span>
@@ -189,19 +206,25 @@ export function ProfilePage() {
       <details className="tech-details">
         <summary>
           <span>Detalles de conexión</span>
-          <span className="badge">{session.isDemo ? 'Demo local' : config.env}</span>
+          <span className="badge">{config.env}</span>
         </summary>
         <div className="data-list">
           <div className="data-row">
             <span style={{ fontSize: 13, color: 'var(--text-secondary)' }}>Entorno</span>
             <span className="mono" style={{ fontSize: 12 }} translate="no">
-              {session.isDemo ? 'demo' : `${config.env} · ${config.region}`}
+              {`${config.env} · ${config.region}`}
             </span>
           </div>
           <div className="data-row">
             <span style={{ fontSize: 13, color: 'var(--text-secondary)' }}>Tiempo real</span>
-            <span className="mono" style={{ fontSize: 12 }}>
+            <span className="mono" style={{ fontSize: 12 }} title={mqttDetail || undefined}>
               {mqttState}
+            </span>
+          </div>
+          <div className="data-row">
+            <span style={{ fontSize: 13, color: 'var(--text-secondary)' }}>Controlador</span>
+            <span className="mono" style={{ fontSize: 12 }}>
+              {deviceOnline ? 'online' : 'sin telemetría'}
             </span>
           </div>
           <div className="data-row">

@@ -14,7 +14,9 @@ export const config = {
     .trim()
     .replace(/^wss?:\/\//, '')
     .replace(/\/.*$/, ''),
-  forceDemoMode: import.meta.env.VITE_DEMO_MODE === 'true',
+  requestTimeoutMs: 15000,
+  statePollMs: 10000,
+  telemetryStaleMs: 20000,
 } as const;
 
 export const mqttTopics = {

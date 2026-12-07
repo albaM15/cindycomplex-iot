@@ -57,7 +57,7 @@ function toAuthSession(cognitoSession: CognitoUserSession): AuthSession {
     payload['department'] ??
       payload['custom:department'] ??
       payload['departmentId'] ??
-      '201'
+      ''
   );
 
   return {
@@ -69,7 +69,6 @@ function toAuthSession(cognitoSession: CognitoUserSession): AuthSession {
     department,
     sub: String(payload['sub'] ?? ''),
     exp: Number(payload['exp'] ?? Math.floor(Date.now() / 1000) + 3600),
-    isDemo: false,
   };
 }
 
@@ -211,26 +210,4 @@ export function signOutCognito(): void {
   } catch {
     // Ignore errors during cleanup
   }
-}
-
-export function createDemoSession(department = '201', email = 'huesped@smarthotel.local'): AuthSession {
-  const header = btoa(JSON.stringify({ alg: 'none', typ: 'JWT' }));
-  const payload = btoa(
-    JSON.stringify({
-      sub: 'demo-user-001',
-      email,
-      department,
-      exp: Math.floor(Date.now() / 1000) + 86400,
-    })
-  );
-  return {
-    idToken: `${header}.${payload}.demo`,
-    accessToken: 'demo-access-token',
-    email,
-    name: 'Residente Demo',
-    department,
-    sub: 'demo-user-001',
-    exp: Math.floor(Date.now() / 1000) + 86400,
-    isDemo: true,
-  };
 }
