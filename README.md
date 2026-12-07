@@ -6,7 +6,7 @@ Frontend web ligero en React + TypeScript + Vite que implementa todos los puntos
 - **HTTP API v2 (13 endpoints)**: `GET /state`, `POST /commands/lights`, `POST /commands/garage` (con manejo de `409 Conflict`), `POST /commands/door`, `POST /commands/alarm`, `GET /camera/stream`, `GET /camera/snapshots`, `GET /me`, `PUT /me` (solo `name`), `GET/POST/DELETE /rfid-cards`, `GET /events`.
 - **Tiempo real MQTT over WSS**: `wss://<iot-ats-endpoint>:443/mqtt` firmado con AWS SigV4 (Web Crypto nativo), solo suscripción a `building/<env>/events`, `building/<env>/telemetry` y `building/<env>/camera/status`.
 - **Video y Snapshots**: KVS HLS (`.m3u8`) con `hls.js` y renovación automática antes de 300s + galería S3 Presigned URLs.
-- **Modo Demo Local**: permite probar toda la interfaz y flujos localmente sin configurar AWS todavía.
+- **Estado en vivo**: telemetría del controlador cada 5 s (luces, cochera, puerta, alarma y señal Wi-Fi), eventos con notificaciones y sondeo periódico de `GET /state` si el canal MQTT no está disponible.
 
 ## Desarrollo local
 
@@ -15,7 +15,7 @@ npm install
 npm run dev
 ```
 
-Abre `http://127.0.0.1:5173`. Si todavía no creaste `.env.local`, puedes entrar directamente con **Modo Demo Local**.
+Abre `http://127.0.0.1:5173`. La aplicación necesita `.env.local` con los valores del stack; si falta alguno, el login indica qué variables completar.
 
 ## Conectar con tu stack AWS
 

@@ -7,7 +7,6 @@ export interface AuthSession {
   department: string;
   sub: string;
   exp: number;
-  isDemo: boolean;
 }
 
 export interface AwsTempCredentials {
@@ -18,27 +17,34 @@ export interface AwsTempCredentials {
 }
 
 export type GarageAction = 'open' | 'close' | 'stop';
-export type GarageState = 'open' | 'closed' | 'opening' | 'closing' | 'stopped' | 'unknown';
+export type GarageState = 'open' | 'closed' | 'opening' | 'closing' | 'unknown';
+export type SystemState = 'CLOSED' | 'ACCESS_GRANTED' | 'DOOR_OPEN_OK' | 'ALARM' | 'UNKNOWN';
 
 export interface NormalizedBuildingState {
   lightOn: boolean;
+  lightPending: boolean;
+  lights: Record<string, boolean>;
   garageState: GarageState;
   garageMoving: boolean;
   doorOpen: boolean;
+  doorServoOpen: boolean;
   alarmActive: boolean;
-  temperature?: number;
-  humidity?: number;
+  systemState: SystemState;
+  rssi?: number;
   updatedAt?: string;
   desired: Record<string, unknown>;
   reported: Record<string, unknown>;
-  raw: Record<string, unknown>;
+}
+
+export interface TelemetrySample {
+  at: number;
+  rssi?: number;
 }
 
 export interface CameraStreamResponse {
   hlsUrl: string;
   expiresIn: number;
   fetchedAt: number;
-  isDemo?: boolean;
 }
 
 export interface CameraSnapshot {
@@ -46,7 +52,6 @@ export interface CameraSnapshot {
   url: string;
   key?: string;
   timestamp?: string;
-  label?: string;
 }
 
 export interface CameraStatus {
@@ -55,7 +60,6 @@ export interface CameraStatus {
   fps?: number;
   resolution?: string;
   lastSeen?: string;
-  raw?: Record<string, unknown>;
 }
 
 export interface UserProfile {
@@ -70,18 +74,23 @@ export interface RfidCard {
   cardUid: string;
   label: string;
   departmentId?: string;
+  active: boolean;
   createdAt?: string;
 }
+
+export type EventSeverity = 'info' | 'warning' | 'critical';
 
 export interface BuildingEvent {
   id: string;
   type: string;
+  title: string;
   message: string;
   timestamp: string;
   departmentId?: string;
-  severity: 'info' | 'warning' | 'critical';
+  severity: EventSeverity;
   source: 'http' | 'mqtt';
-  raw?: Record<string, unknown>;
+  cardUid?: string;
+  allowed?: boolean;
 }
 
 export type MqttConnectionState =
@@ -89,8 +98,7 @@ export type MqttConnectionState =
   | 'connecting'
   | 'connected'
   | 'reconnecting'
-  | 'error'
-  | 'demo';
+  | 'error';
 
 export interface MqttMessageEnvelope {
   topic: string;

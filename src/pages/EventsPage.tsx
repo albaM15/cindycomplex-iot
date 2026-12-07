@@ -1,23 +1,45 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { IconRefresh } from '../components/Icons';
+import { IconActivity, IconRefresh } from '../components/Icons';
+import { ActivityBars } from '../components/Sparkline';
 import { useApp } from '../context/AppContext';
 import type { BuildingEvent } from '../types';
-import { formatEventLabel, formatFriendlyTime } from '../utils/format';
+import { formatClock, formatFriendlyTime } from '../utils/format';
 
-type EventFilter = 'todo' | 'alertas' | 'en-vivo';
+type EventFilter = 'todo' | 'alertas' | 'accesos' | 'en-vivo';
+
+const filters: { key: EventFilter; label: string; match: (e: BuildingEvent) => boolean }[] = [
+  { key: 'todo', label: 'Todo', match: () => true },
+  { key: 'alertas', label: 'Alertas', match: (e) => e.severity !== 'info' },
+  { key: 'accesos', label: 'Accesos', match: (e) => e.type === 'RFID_ACCESS' || e.type.startsWith('DOOR') },
+  { key: 'en-vivo', label: 'En vivo', match: (e) => e.source === 'mqtt' },
+];
+
+const HOURS = 12;
+
+function buildHourlyBars(events: BuildingEvent[]) {
+  const now = new Date();
+  now.setMinutes(0, 0, 0);
+  const start = now.getTime() - (HOURS - 1) * 3600_000;
+  const bars = Array.from({ length: HOURS }, (_, i) => {
+    const hour = new Date(start + i * 3600_000).getHours();
+    return { label: `${String(hour).padStart(2, '0')}h`, value: 0, alert: 0 };
+  });
+  for (const evt of events) {
+    const idx = Math.floor((new Date(evt.timestamp).getTime() - start) / 3600_000);
+    if (idx < 0 || idx >= HOURS) continue;
+    bars[idx].value += 1;
+    if (evt.severity === 'critical') bars[idx].alert += 1;
+  }
+  return bars;
+}
 
 export function EventsPage() {
-  const { api, liveEvents, mqttState } = useApp();
+  const { events, eventsLoading, eventsError, refreshEvents, mqttState } = useApp();
   const [searchParams, setSearchParams] = useSearchParams();
 
-  const [httpEvents, setHttpEvents] = useState<BuildingEvent[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
-
   const rawFilter = searchParams.get('filtro');
-  const filter: EventFilter =
-    rawFilter === 'alertas' || rawFilter === 'en-vivo' ? rawFilter : 'todo';
+  const filter: EventFilter = filters.some((f) => f.key === rawFilter) ? (rawFilter as EventFilter) : 'todo';
 
   const setFilter = (next: EventFilter) => {
     const params = new URLSearchParams(searchParams);
@@ -26,46 +48,17 @@ export function EventsPage() {
     setSearchParams(params, { replace: true });
   };
 
-  const loadEvents = useCallback(async () => {
-    if (!api) return;
-    setLoading(true);
-    setError('');
-    try {
-      const list = await api.getEvents();
-      setHttpEvents(list.slice(0, 30));
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'No pudimos actualizar la actividad.'
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, [api]);
-
-  useEffect(() => {
-    void loadEvents();
-  }, [loadEvents]);
-
-  const mergedEvents = useMemo(() => {
-    const map = new Map<string, BuildingEvent>();
-    for (const evt of liveEvents) map.set(evt.id, evt);
-    for (const evt of httpEvents) {
-      if (!map.has(evt.id)) map.set(evt.id, evt);
-    }
-    return Array.from(map.values())
-      .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime())
-      .slice(0, 40);
-  }, [liveEvents, httpEvents]);
-
+  const counts = useMemo(
+    () => Object.fromEntries(filters.map((f) => [f.key, events.filter(f.match).length])),
+    [events]
+  );
   const visibleEvents = useMemo(() => {
-    if (filter === 'alertas') {
-      return mergedEvents.filter((e) => e.severity === 'critical' || e.severity === 'warning');
-    }
-    if (filter === 'en-vivo') {
-      return mergedEvents.filter((e) => e.source === 'mqtt');
-    }
-    return mergedEvents;
-  }, [mergedEvents, filter]);
+    const active = filters.find((f) => f.key === filter) ?? filters[0];
+    return events.filter(active.match);
+  }, [events, filter]);
+  const bars = useMemo(() => buildHourlyBars(events), [events]);
+  const critical = events.filter((e) => e.severity === 'critical').length;
+  const accesses = events.filter((e) => e.type === 'RFID_ACCESS' && e.allowed).length;
 
   return (
     <div className="stack-6">
@@ -73,130 +66,122 @@ export function EventsPage() {
         <div>
           <h1 className="page-title">Actividad</h1>
           <p className="page-subtitle">
-            Accesos, cambios recientes y avisos del edificio actualizados al instante.
+            Accesos, órdenes enviadas y avisos del edificio actualizados al instante.
           </p>
         </div>
         <button
           type="button"
           className="btn btn-sm"
-          onClick={() => void loadEvents()}
-          disabled={loading}
+          onClick={() => void refreshEvents()}
+          disabled={eventsLoading}
         >
-          {loading ? (
-            <span className="spinner" aria-hidden="true" />
-          ) : (
-            <IconRefresh width={15} height={15} />
-          )}
+          <IconRefresh width={15} height={15} className={eventsLoading ? 'spin' : undefined} />
           Actualizar
         </button>
       </div>
 
-      {error && (
+      {eventsError && (
         <div className="alert alert-danger" role="alert">
-          {error}
+          <span>{eventsError}</span>
+          <button type="button" className="btn btn-sm" onClick={() => void refreshEvents()}>
+            Reintentar
+          </button>
         </div>
       )}
 
-      <section className="card stack-4">
-        <div className="row-between">
-          <div className="row" role="tablist" aria-label="Filtrar actividad">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={filter === 'todo'}
-              className={`btn btn-sm ${filter === 'todo' ? 'btn-primary' : ''}`}
-              onClick={() => setFilter('todo')}
-            >
-              Todo ({mergedEvents.length})
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={filter === 'alertas'}
-              className={`btn btn-sm ${filter === 'alertas' ? 'btn-primary' : ''}`}
-              onClick={() => setFilter('alertas')}
-            >
-              Alertas
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={filter === 'en-vivo'}
-              className={`btn btn-sm ${filter === 'en-vivo' ? 'btn-primary' : ''}`}
-              onClick={() => setFilter('en-vivo')}
-            >
-              Recientes en vivo
-            </button>
+      <section className="card activity-summary">
+        <div className="stack-3">
+          <div className="row-between">
+            <div>
+              <h2 className="card-title">Últimas {HOURS} horas</h2>
+              <p className="card-desc">Eventos registrados por hora</p>
+            </div>
+            <span className="badge" role="status">
+              <span className={`status-dot ${mqttState === 'connected' ? 'ok live' : 'warn'}`} aria-hidden="true" />
+              {mqttState === 'connected' ? 'Escuchando en vivo' : 'Actualización periódica'}
+            </span>
           </div>
+          {eventsLoading && events.length === 0 ? (
+            <div className="skeleton" style={{ height: 96 }} />
+          ) : (
+            <ActivityBars bars={bars} />
+          )}
+        </div>
+        <div className="summary-kpis">
+          <div>
+            <span className="stat-label">Total</span>
+            <span className="kpi tabular">{events.length}</span>
+          </div>
+          <div>
+            <span className="stat-label">Accesos</span>
+            <span className="kpi tabular">{accesses}</span>
+          </div>
+          <div>
+            <span className="stat-label">Alertas</span>
+            <span className={`kpi tabular${critical ? ' tone-danger' : ''}`}>{critical}</span>
+          </div>
+        </div>
+      </section>
 
-          <span className="badge">
-            <span
-              className={`status-dot ${
-                mqttState === 'connected'
-                  ? 'ok'
-                  : mqttState === 'demo'
-                  ? 'accent'
-                  : 'warn'
-              }`}
-              aria-hidden="true"
-            />
-            {mqttState === 'connected'
-              ? 'Escuchando en vivo'
-              : mqttState === 'demo'
-              ? 'En vivo (demo)'
-              : 'Reconectando…'}
-          </span>
+      <section className="card stack-4">
+        <div className="chip-tabs" role="tablist" aria-label="Filtrar actividad">
+          {filters.map((f) => (
+            <button
+              key={f.key}
+              type="button"
+              role="tab"
+              aria-selected={filter === f.key}
+              className={`chip-tab${filter === f.key ? ' active' : ''}`}
+              onClick={() => setFilter(f.key)}
+            >
+              {f.label}
+              <span className="chip-count tabular">{counts[f.key]}</span>
+            </button>
+          ))}
         </div>
 
-        {loading && mergedEvents.length === 0 ? (
+        {eventsLoading && events.length === 0 ? (
           <div className="stack-3">
-            {[1, 2, 3, 4].map((n) => (
+            {[1, 2, 3, 4, 5].map((n) => (
               <div key={n} className="skeleton" style={{ height: 58 }} />
             ))}
           </div>
         ) : visibleEvents.length === 0 ? (
-          <p style={{ fontSize: 14, color: 'var(--text-secondary)', padding: '12px 0' }}>
-            No hay movimientos para este filtro por ahora.
-          </p>
+          <div className="empty-state">
+            <div className="icon-chip">
+              <IconActivity width={20} height={20} />
+            </div>
+            <p className="empty-text">No hay movimientos para este filtro por ahora.</p>
+          </div>
         ) : (
-          <div className="data-list">
-            {visibleEvents.map((evt) => (
-              <div key={evt.id} className="data-row" style={{ alignItems: 'flex-start' }}>
-                <div className="min-w-0">
-                  <div className="row" style={{ gap: 8, marginBottom: 4 }}>
-                    <span
-                      className={`badge ${
-                        evt.severity === 'critical'
-                          ? 'badge-danger'
-                          : evt.severity === 'warning'
-                          ? 'badge-warn'
-                          : ''
-                      }`}
-                    >
-                      {formatEventLabel(evt.type)}
-                    </span>
-                    {evt.departmentId && (
+          <ul className="timeline timeline-lg">
+            {visibleEvents.map((evt, index) => (
+              <li
+                key={evt.id}
+                className={`timeline-item list-enter sev-${evt.severity}`}
+                style={{ animationDelay: `${Math.min(index, 10) * 25}ms` }}
+              >
+                <span className="timeline-dot" aria-hidden="true" />
+                <div className="min-w-0" style={{ flex: 1 }}>
+                  <div className="row" style={{ gap: 8, marginBottom: 2 }}>
+                    <span className="timeline-title">{evt.title}</span>
+                    {evt.source === 'mqtt' && <span className="badge badge-accent">Nuevo</span>}
+                    {evt.departmentId && /^\d+$/.test(evt.departmentId) && (
                       <span className="badge tabular">Dpto.&nbsp;{evt.departmentId}</span>
                     )}
                   </div>
-                  <div style={{ fontSize: 14, fontWeight: 520, lineHeight: 1.4 }}>
-                    {evt.message}
-                  </div>
+                  <div className="timeline-meta">{evt.message}</div>
                 </div>
-                <div
-                  className="tabular"
-                  style={{
-                    fontSize: 12,
-                    color: 'var(--text-secondary)',
-                    whiteSpace: 'nowrap',
-                    flexShrink: 0,
-                  }}
+                <time
+                  className="tabular timeline-time"
+                  dateTime={evt.timestamp}
+                  title={formatClock(evt.timestamp)}
                 >
                   {formatFriendlyTime(evt.timestamp)}
-                </div>
-              </div>
+                </time>
+              </li>
             ))}
-          </div>
+          </ul>
         )}
       </section>
     </div>

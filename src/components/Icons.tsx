@@ -136,3 +136,80 @@ export function IconLogout(props: IconProps) {
     </svg>
   );
 }
+
+export function IconCheck(props: IconProps) {
+  return (
+    <svg {...baseProps} {...props}>
+      <polyline points="5 12.5 10 17 19 7" />
+    </svg>
+  );
+}
+
+export function IconAlert(props: IconProps) {
+  return (
+    <svg {...baseProps} {...props}>
+      <path d="M12 3.5 2.8 19.5h18.4L12 3.5Z" />
+      <line x1="12" y1="10" x2="12" y2="14" />
+      <circle cx="12" cy="16.8" r="0.6" fill="currentColor" />
+    </svg>
+  );
+}
+
+export function IconInfo(props: IconProps) {
+  return (
+    <svg {...baseProps} {...props}>
+      <circle cx="12" cy="12" r="9" />
+      <line x1="12" y1="11" x2="12" y2="16" />
+      <circle cx="12" cy="8" r="0.6" fill="currentColor" />
+    </svg>
+  );
+}
+
+export function IconClose(props: IconProps) {
+  return (
+    <svg {...baseProps} {...props}>
+      <line x1="6" y1="6" x2="18" y2="18" />
+      <line x1="18" y1="6" x2="6" y2="18" />
+    </svg>
+  );
+}
+
+export function IconWifi(props: IconProps) {
+  return (
+    <svg {...baseProps} {...props}>
+      <path d="M2.5 9a14 14 0 0 1 19 0" />
+      <path d="M5.5 12.3a9.5 9.5 0 0 1 13 0" />
+      <path d="M8.6 15.5a5 5 0 0 1 6.8 0" />
+      <circle cx="12" cy="19" r="0.9" fill="currentColor" />
+    </svg>
+  );
+}
+
+export function IconShield(props: IconProps) {
+  return (
+    <svg {...baseProps} {...props}>
+      <path d="M12 3 4.5 6v5.5c0 4.6 3.1 8.2 7.5 9.5 4.4-1.3 7.5-4.9 7.5-9.5V6L12 3Z" />
+      <polyline points="9 12 11.2 14.2 15.2 10" />
+    </svg>
+  );
+}
+
+export function IconEye(props: IconProps) {
+  return (
+    <svg {...baseProps} {...props}>
+      <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z" />
+      <circle cx="12" cy="12" r="2.8" />
+    </svg>
+  );
+}
+
+export function IconEyeOff(props: IconProps) {
+  return (
+    <svg {...baseProps} {...props}>
+      <path d="M10.6 5.6A9.8 9.8 0 0 1 12 5.5c6 0 9.5 6.5 9.5 6.5a16 16 0 0 1-2.6 3.4" />
+      <path d="M6.6 6.7C3.9 8.4 2.5 12 2.5 12S6 18.5 12 18.5c1.8 0 3.3-.5 4.6-1.3" />
+      <path d="M9.9 9.9a2.8 2.8 0 0 0 4 4" />
+      <line x1="3" y1="3" x2="21" y2="21" />
+    </svg>
+  );
+}

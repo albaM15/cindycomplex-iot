@@ -3,6 +3,12 @@ const timeFormatter = new Intl.DateTimeFormat('es-ES', {
   minute: '2-digit',
 });
 
+const clockFormatter = new Intl.DateTimeFormat('es-ES', {
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+});
+
 const dateTimeFormatter = new Intl.DateTimeFormat('es-ES', {
   day: 'numeric',
   month: 'short',
@@ -16,24 +22,22 @@ const shortDateFormatter = new Intl.DateTimeFormat('es-ES', {
   year: 'numeric',
 });
 
-const tempFormatter = new Intl.NumberFormat('es-ES', {
-  minimumFractionDigits: 1,
-  maximumFractionDigits: 1,
-});
-
 const relativeFormatter = new Intl.RelativeTimeFormat('es-ES', {
   numeric: 'auto',
 });
-
-export function formatTemperature(value: number): string {
-  return `${tempFormatter.format(value)}\u00A0°C`;
-}
 
 export function formatShortDate(iso?: string): string {
   if (!iso) return '';
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '';
   return shortDateFormatter.format(date);
+}
+
+export function formatClock(value?: string | number): string {
+  if (value === undefined) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  return clockFormatter.format(date);
 }
 
 export function formatFriendlyTime(iso?: string): string {
@@ -62,17 +66,18 @@ export function formatFriendlyTime(iso?: string): string {
   return dateTimeFormatter.format(date);
 }
 
-export function formatEventLabel(type: string): string {
-  const key = type.toUpperCase();
-  if (key.includes('RFID_ACCESS') || key.includes('RFID_GRANTED')) return 'Acceso con tarjeta';
-  if (key.includes('RFID_REGISTERED')) return 'Tarjeta agregada';
-  if (key.includes('RFID_DELETED')) return 'Tarjeta eliminada';
-  if (key.includes('LIGHT')) return 'Iluminación';
-  if (key.includes('GARAGE')) return 'Cochera';
-  if (key.includes('DOOR_FORCED')) return 'Puerta abierta';
-  if (key.includes('DOOR')) return 'Puerta principal';
-  if (key.includes('ALARM_SILENCED')) return 'Alarma silenciada';
-  if (key.includes('ALARM')) return 'Alerta de seguridad';
-  if (key.includes('CAMERA') || key.includes('SNAPSHOT')) return 'Cámara';
-  return 'Actividad';
+export function formatSince(ms: number | null): string {
+  if (ms === null) return 'Sin lecturas';
+  const sec = Math.max(0, Math.round((Date.now() - ms) / 1000));
+  if (sec < 5) return 'Hace un instante';
+  if (sec < 60) return `Hace ${sec} s`;
+  return relativeFormatter.format(-Math.round(sec / 60), 'minute');
+}
+
+export function describeSignal(rssi?: number): { label: string; level: 0 | 1 | 2 | 3 } {
+  if (rssi === undefined) return { label: 'Sin datos', level: 0 };
+  if (rssi >= -60) return { label: 'Excelente', level: 3 };
+  if (rssi >= -70) return { label: 'Buena', level: 2 };
+  if (rssi >= -80) return { label: 'Débil', level: 1 };
+  return { label: 'Muy débil', level: 0 };
 }

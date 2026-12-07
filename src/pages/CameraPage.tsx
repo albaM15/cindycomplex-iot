@@ -2,6 +2,7 @@ import Hls from 'hls.js';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { IconCamera, IconRefresh } from '../components/Icons';
+import { useToast } from '../components/Toaster';
 import { useApp } from '../context/AppContext';
 import type { CameraSnapshot, CameraStreamResponse } from '../types';
 import { formatFriendlyTime } from '../utils/format';
@@ -15,6 +16,7 @@ function formatCountdown(seconds: number): string {
 
 export function CameraPage() {
   const { api, cameraStatus } = useApp();
+  const toast = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -76,13 +78,14 @@ export function CameraPage() {
     }
   }, [api]);
 
-  const loadSnapshots = useCallback(async () => {
+  const loadSnapshots = useCallback(async (manual = false) => {
     if (!api) return;
     setSnapshotsLoading(true);
     setSnapshotsError('');
     try {
       const list = await api.getCameraSnapshots();
       setSnapshots(list.slice(0, 20));
+      if (manual) toast.success('Capturas actualizadas', { description: `${list.length} imágenes` });
     } catch (err) {
       setSnapshotsError(
         err instanceof Error ? err.message : 'No pudimos cargar las capturas recientes.'
@@ -90,12 +93,18 @@ export function CameraPage() {
     } finally {
       setSnapshotsLoading(false);
     }
-  }, [api]);
+  }, [api, toast]);
 
   useEffect(() => {
     void loadStream();
     void loadSnapshots();
   }, [loadStream, loadSnapshots]);
+
+  // Presigned snapshot URLs expire after 300s
+  useEffect(() => {
+    const id = window.setInterval(() => void loadSnapshots(), 240_000);
+    return () => window.clearInterval(id);
+  }, [loadSnapshots]);
 
   // Mount hls.js onto <video> when hlsUrl is ready
   useEffect(() => {
@@ -118,10 +127,20 @@ export function CameraPage() {
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
         void video.play().catch(() => undefined);
       });
+      let recovered = false;
       hls.on(Hls.Events.ERROR, (_evt, data) => {
-        if (data.fatal) {
-          setStreamError('Se interrumpió la transmisión. Pulsa “Reconectar” para reintentar.');
+        if (!data.fatal) return;
+        if (!recovered && data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+          recovered = true;
+          hls.startLoad();
+          return;
         }
+        if (!recovered && data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+          recovered = true;
+          hls.recoverMediaError();
+          return;
+        }
+        setStreamError('Se interrumpió la transmisión. Pulsa “Reconectar” para reintentar.');
       });
     } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
       video.src = stream.hlsUrl;
@@ -145,7 +164,7 @@ export function CameraPage() {
       const elapsed = Math.floor((Date.now() - stream.fetchedAt) / 1000);
       const remaining = Math.max(0, (stream.expiresIn || 300) - elapsed);
       setSecondsLeft(remaining);
-      if (remaining === 15 && !stream.isDemo) {
+      if (remaining === 15) {
         void loadStream();
       }
     }, 1000);
@@ -164,12 +183,12 @@ export function CameraPage() {
 
         <span
           className={`badge ${
-            cameraStatus?.online ? 'badge-ok' : cameraStatus ? 'badge-danger' : ''
+            cameraStatus?.online || (!cameraStatus && stream) ? 'badge-ok' : cameraStatus ? 'badge-danger' : ''
           }`}
         >
           <span
             className={`status-dot ${
-              cameraStatus?.online ? 'ok' : cameraStatus ? 'danger' : ''
+              cameraStatus?.online || (!cameraStatus && stream) ? 'ok live' : cameraStatus ? 'danger' : ''
             }`}
             aria-hidden="true"
           />
@@ -177,7 +196,9 @@ export function CameraPage() {
             ? cameraStatus.online
               ? 'Cámara en línea'
               : 'Cámara sin señal'
-            : 'Comprobando estado…'}
+            : stream
+            ? 'Transmitiendo'
+            : 'Sin reporte de estado'}
         </span>
       </div>
 
@@ -187,7 +208,7 @@ export function CameraPage() {
           <div>
             <h2 className="card-title">Entrada principal</h2>
             <p className="card-desc">
-              {stream && !stream.isDemo
+              {stream
                 ? `Video en vivo · se renueva automáticamente (${formatCountdown(secondsLeft)})`
                 : 'Vista en directo de la entrada del edificio'}
             </p>
@@ -198,11 +219,7 @@ export function CameraPage() {
             onClick={() => void loadStream()}
             disabled={streamLoading}
           >
-            {streamLoading ? (
-              <span className="spinner" aria-hidden="true" />
-            ) : (
-              <IconRefresh width={15} height={15} />
-            )}
+              <IconRefresh width={15} height={15} className={streamLoading ? 'spin' : undefined} />
             Reconectar
           </button>
         </div>
@@ -213,23 +230,25 @@ export function CameraPage() {
           </div>
         )}
 
-        <div className="video-stage">
+        <div className={`video-stage${streamLoading && !stream ? ' is-loading' : ''}`}>
           {stream?.hlsUrl ? (
-            <video ref={videoRef} controls playsInline muted />
+            <>
+              <video ref={videoRef} controls playsInline muted />
+              <span className="live-tag">
+                <span className="status-dot danger live" aria-hidden="true" />
+                EN VIVO
+              </span>
+            </>
           ) : (
             <div className="video-placeholder">
               <IconCamera width={34} height={34} style={{ opacity: 0.72, marginBottom: 10 }} />
               <div style={{ fontWeight: 600, fontSize: 15, color: '#f5f4f0' }}>
-                {stream?.isDemo
-                  ? 'Video en vivo disponible al conectar el edificio'
-                  : streamLoading
-                  ? 'Conectando con la cámara…'
-                  : 'Sin transmisión disponible en este momento'}
+                {streamLoading ? 'Conectando con la cámara…' : 'Sin transmisión disponible en este momento'}
               </div>
               <p style={{ fontSize: 13, marginTop: 6, color: '#beb9ae' }}>
-                {stream?.isDemo
-                  ? 'En el modo demostración puedes revisar las capturas recientes abajo.'
-                  : 'Intenta reconectar en unos segundos.'}
+                {streamLoading
+                  ? 'Solicitando una sesión de video segura.'
+                  : 'Verifica que la cámara de la entrada esté encendida e intenta reconectar.'}
               </p>
             </div>
           )}
@@ -246,14 +265,10 @@ export function CameraPage() {
           <button
             type="button"
             className="btn btn-sm"
-            onClick={() => void loadSnapshots()}
+            onClick={() => void loadSnapshots(true)}
             disabled={snapshotsLoading}
           >
-            {snapshotsLoading ? (
-              <span className="spinner" aria-hidden="true" />
-            ) : (
-              <IconRefresh width={15} height={15} />
-            )}
+            <IconRefresh width={15} height={15} className={snapshotsLoading ? 'spin' : undefined} />
             Actualizar
           </button>
         </div>
@@ -267,7 +282,7 @@ export function CameraPage() {
         {snapshotsLoading && snapshots.length === 0 ? (
           <div className="snapshot-grid">
             {[1, 2, 3, 4].map((n) => (
-              <div key={n} className="skeleton" style={{ height: 185, borderRadius: 11 }} />
+              <div key={n} className="skeleton" style={{ aspectRatio: '16 / 13', borderRadius: 11 }} />
             ))}
           </div>
         ) : snapshots.length === 0 ? (
@@ -280,6 +295,7 @@ export function CameraPage() {
               <button
                 key={snap.id}
                 type="button"
+                style={{ animationDelay: `${Math.min(index, 8) * 40}ms` }}
                 className="snapshot-card"
                 onClick={(e) => openSnapshot(snap, e.currentTarget)}
               >
@@ -287,11 +303,11 @@ export function CameraPage() {
                   src={snap.url}
                   width={400}
                   height={250}
-                  alt={snap.label || 'Captura de seguridad'}
+                  alt={`Captura de la entrada ${formatFriendlyTime(snap.timestamp)}`}
                   loading={index < 4 ? 'eager' : 'lazy'}
                 />
                 <div className="snapshot-meta">
-                  <div className="snapshot-title">{snap.label || 'Captura reciente'}</div>
+                  <div className="snapshot-title">{index === 0 ? 'Última captura' : 'Captura de la entrada'}</div>
                   <div className="snapshot-time">
                     {formatFriendlyTime(snap.timestamp) || 'Reciente'}
                   </div>
@@ -308,18 +324,18 @@ export function CameraPage() {
           className="modal-backdrop"
           role="dialog"
           aria-modal="true"
-          aria-label={selectedSnapshot.label || 'Vista ampliada de captura'}
+          aria-label="Vista ampliada de captura"
           onClick={closeSnapshot}
         >
           <div className="modal-panel" onClick={(e) => e.stopPropagation()}>
             <img
               src={selectedSnapshot.url}
-              alt={selectedSnapshot.label || 'Captura ampliada'}
+              alt="Captura ampliada"
             />
             <div className="modal-footer">
               <div className="min-w-0">
                 <div className="truncate" style={{ fontWeight: 600, fontSize: 15 }}>
-                  {selectedSnapshot.label || 'Captura reciente'}
+                  Captura de la entrada
                 </div>
                 {selectedSnapshot.timestamp && (
                   <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>

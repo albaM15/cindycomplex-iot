@@ -1,12 +1,21 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { isAwsConfigured } from '../config';
+import { getMissingAwsFields, isAwsConfigured } from '../config';
 import { useApp } from '../context/AppContext';
 import { signInWithCognito, type SignInResult } from '../services/cognito';
-import { IconBuilding, IconBulb, IconCamera, IconCard, IconDoor } from './Icons';
+import {
+  IconBuilding,
+  IconBulb,
+  IconCamera,
+  IconCard,
+  IconDoor,
+  IconEye,
+  IconEyeOff,
+} from './Icons';
 
 export function LoginView() {
-  const { loginWithSession, enterDemoMode } = useApp();
+  const { loginWithSession } = useApp();
   const awsReady = isAwsConfigured();
+  const missingFields = getMissingAwsFields();
 
   const usernameRef = useRef<HTMLInputElement | null>(null);
   const passwordRef = useRef<HTMLInputElement | null>(null);
@@ -16,7 +25,7 @@ export function LoginView() {
   const [password, setPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [pendingChallenge, setPendingChallenge] = useState<SignInResult | null>(null);
-  const [demoDept, setDemoDept] = useState('201');
+  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<{
     username?: string;
@@ -78,8 +87,17 @@ export function LoginView() {
         window.setTimeout(() => newPasswordRef.current?.focus(), 0);
       }
     } catch (err) {
+      const raw = err instanceof Error ? err.message : '';
       setFormError(
-        err instanceof Error ? err.message : 'No pudimos verificar tus credenciales.'
+        /incorrect username or password|user does not exist/i.test(raw)
+          ? 'Correo o contraseña incorrectos.'
+          : /password attempts exceeded/i.test(raw)
+          ? 'Demasiados intentos. Espera unos minutos e inténtalo de nuevo.'
+          : /not confirmed/i.test(raw)
+          ? 'Tu cuenta aún no está confirmada.'
+          : /network|fetch/i.test(raw)
+          ? 'No hay conexión. Revisa tu red e inténtalo de nuevo.'
+          : raw || 'No pudimos verificar tus credenciales.'
       );
     } finally {
       setLoading(false);
@@ -129,6 +147,7 @@ export function LoginView() {
       </section>
 
       <section className="login-panel">
+        <div className="login-glow" aria-hidden="true" />
         <div style={{ maxWidth: 360, width: '100%', margin: '0 auto' }}>
           <h2 style={{ fontSize: 24, letterSpacing: '-0.03em', fontWeight: 650 }}>
             {pendingChallenge ? 'Elige una nueva contraseña' : 'Bienvenido'}
@@ -145,7 +164,7 @@ export function LoginView() {
             </div>
           )}
 
-          <form onSubmit={handleSubmit} noValidate className="stack-4">
+          <form onSubmit={handleSubmit} noValidate className="stack-4 login-form">
             {!pendingChallenge ? (
               <>
                 <div className="field">
@@ -179,24 +198,36 @@ export function LoginView() {
 
                 <div className="field">
                   <label htmlFor="password">Contraseña</label>
-                  <input
-                    ref={passwordRef}
-                    id="password"
-                    name="password"
-                    className="input"
-                    type="password"
-                    autoComplete="current-password"
-                    placeholder="Tu contraseña…"
-                    value={password}
-                    onChange={(e) => {
-                      setPassword(e.target.value);
-                      if (fieldErrors.password) {
-                        setFieldErrors((prev) => ({ ...prev, password: undefined }));
-                      }
-                    }}
-                    aria-invalid={Boolean(fieldErrors.password)}
-                    disabled={!awsReady || loading}
-                  />
+                  <div className="input-affix">
+                    <input
+                      ref={passwordRef}
+                      id="password"
+                      name="password"
+                      className="input"
+                      type={showPassword ? 'text' : 'password'}
+                      autoComplete="current-password"
+                      placeholder="Tu contraseña…"
+                      value={password}
+                      onChange={(e) => {
+                        setPassword(e.target.value);
+                        if (fieldErrors.password) {
+                          setFieldErrors((prev) => ({ ...prev, password: undefined }));
+                        }
+                      }}
+                      aria-invalid={Boolean(fieldErrors.password)}
+                      disabled={!awsReady || loading}
+                    />
+                    <button
+                      type="button"
+                      className="input-affix-btn"
+                      onClick={() => setShowPassword((v) => !v)}
+                      aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                      aria-pressed={showPassword}
+                      disabled={!awsReady}
+                    >
+                      {showPassword ? <IconEyeOff width={17} height={17} /> : <IconEye width={17} height={17} />}
+                    </button>
+                  </div>
                   {fieldErrors.password && (
                     <span className="field-error" role="alert">
                       {fieldErrors.password}
@@ -242,45 +273,26 @@ export function LoginView() {
               {loading && <span className="spinner" aria-hidden="true" />}
               {pendingChallenge ? 'Guardar y entrar' : 'Iniciar sesión'}
             </button>
-
-            {!awsReady && (
-              <p className="field-hint">
-                Configura tu archivo <span className="mono" translate="no">.env</span> para iniciar con tu cuenta real, o explora la aplicación ahora en modo demo.
-              </p>
-            )}
           </form>
 
-          <div className="divider">o explora en local</div>
-
-          <div className="card" style={{ padding: 16, background: 'var(--bg-canvas)', boxShadow: 'none' }}>
-            <div className="row-between" style={{ marginBottom: 12 }}>
+          {!awsReady && (
+            <div className="alert alert-warn config-alert" role="status">
               <div>
-                <div style={{ fontSize: 14, fontWeight: 600 }}>Probar en modo demo</div>
-                <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-                  Elige un departamento de prueba
-                </div>
+                <strong>Falta configurar la conexión</strong>
+                <p>
+                  Define estas variables en <span className="mono">.env.local</span> con los Outputs del
+                  stack y reinicia el servidor:
+                </p>
+                <ul>
+                  {missingFields.map((field) => (
+                    <li key={field} className="mono">
+                      {field}
+                    </li>
+                  ))}
+                </ul>
               </div>
-              <select
-                aria-label="Departamento de prueba"
-                className="select tabular"
-                style={{ width: 112, minHeight: 38 }}
-                value={demoDept}
-                onChange={(e) => setDemoDept(e.target.value)}
-              >
-                <option value="201">Dpto. 201</option>
-                <option value="301">Dpto. 301</option>
-                <option value="401">Dpto. 401</option>
-              </select>
             </div>
-            <button
-              type="button"
-              className="btn"
-              style={{ width: '100%' }}
-              onClick={() => enterDemoMode(demoDept)}
-            >
-              Entrar al Dpto.&nbsp;{demoDept}
-            </button>
-          </div>
+          )}
         </div>
       </section>
     </div>

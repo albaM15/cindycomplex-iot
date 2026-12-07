@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { IconCard, IconRefresh, IconTrash } from '../components/Icons';
+import { useToast } from '../components/Toaster';
 import { useApp } from '../context/AppContext';
 import type { RfidCard } from '../types';
 import { formatShortDate } from '../utils/format';
 
 export function RfidPage() {
   const { session, api } = useApp();
+  const toast = useToast();
 
   const uidInputRef = useRef<HTMLInputElement | null>(null);
   const labelInputRef = useRef<HTMLInputElement | null>(null);
@@ -20,7 +22,6 @@ export function RfidPage() {
   const [label, setLabel] = useState('');
   const [fieldErrors, setFieldErrors] = useState<{ cardUid?: string; label?: string }>({});
   const [error, setError] = useState('');
-  const [success, setSuccess] = useState('');
 
   const loadCards = useCallback(async () => {
     if (!api) return;
@@ -46,14 +47,16 @@ export function RfidPage() {
 
   const handleCreate = async (e: FormEvent) => {
     e.preventDefault();
-    setError('');
-    setSuccess('');
 
-    const cleanUid = cardUid.trim().toUpperCase().replace(/\s+/g, '');
+    const cleanUid = cardUid.trim().toUpperCase().replace(/[\s:-]+/g, '');
     const cleanLabel = label.trim();
 
     const errors: { cardUid?: string; label?: string } = {};
     if (!cleanUid) errors.cardUid = 'Ingresa el código de la tarjeta.';
+    else if (!/^[0-9A-F]{8,20}$/.test(cleanUid))
+      errors.cardUid = 'Usa solo caracteres hexadecimales (0-9, A-F), mínimo 8.';
+    else if (cards.some((c) => c.cardUid === cleanUid))
+      errors.cardUid = 'Esta tarjeta ya está registrada.';
     if (!cleanLabel) errors.label = 'Agrega un nombre para identificarla.';
 
     if (Object.keys(errors).length > 0) {
@@ -70,25 +73,27 @@ export function RfidPage() {
       setCards((prev) => [created, ...prev.filter((c) => c.cardUid !== created.cardUid)]);
       setCardUid('');
       setLabel('');
-      setSuccess(`Tarjeta “${created.label}” agregada correctamente.`);
+      toast.success('Tarjeta agregada', { description: `“${created.label}” ya puede abrir la puerta.` });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'No pudimos registrar la tarjeta.');
+      toast.error('No pudimos registrar la tarjeta', {
+        description: err instanceof Error ? err.message : undefined,
+      });
     } finally {
       setSubmitting(false);
     }
   };
 
   const handleDelete = async (card: RfidCard) => {
-    setError('');
-    setSuccess('');
     setDeletingUid(card.cardUid);
     try {
       await api.deleteRfidCard(card.cardUid);
       setCards((prev) => prev.filter((c) => c.cardUid !== card.cardUid));
       setConfirmDeleteUid(null);
-      setSuccess(`Tarjeta “${card.label}” eliminada.`);
+      toast.success('Tarjeta eliminada', { description: `“${card.label}” ya no tiene acceso.` });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'No pudimos eliminar la tarjeta.');
+      toast.error('No pudimos eliminar la tarjeta', {
+        description: err instanceof Error ? err.message : undefined,
+      });
     } finally {
       setDeletingUid(null);
     }
@@ -110,27 +115,19 @@ export function RfidPage() {
           onClick={() => void loadCards()}
           disabled={loading}
         >
-          {loading ? (
-            <span className="spinner" aria-hidden="true" />
-          ) : (
-            <IconRefresh width={15} height={15} />
-          )}
+          <IconRefresh width={15} height={15} className={loading ? 'spin' : undefined} />
           Actualizar
         </button>
       </div>
 
-      <div aria-live="polite" aria-atomic="true">
-        {error && (
-          <div className="alert alert-danger" role="alert">
-            {error}
-          </div>
-        )}
-        {success && (
-          <div className="alert alert-ok" role="status">
-            {success}
-          </div>
-        )}
-      </div>
+      {error && (
+        <div className="alert alert-danger" role="alert">
+          <span>{error}</span>
+          <button type="button" className="btn btn-sm" onClick={() => void loadCards()}>
+            Reintentar
+          </button>
+        </div>
+      )}
 
       <div className="grid-asymmetric">
         {/* Card List */}
@@ -148,26 +145,39 @@ export function RfidPage() {
             <div className="stack-3">
               <div className="skeleton" style={{ height: 56 }} />
               <div className="skeleton" style={{ height: 56 }} />
+              <div className="skeleton" style={{ height: 56 }} />
             </div>
           ) : cards.length === 0 ? (
-            <p style={{ fontSize: 14, color: 'var(--text-secondary)' }}>
-              Aún no tienes tarjetas registradas. Agrega tu primera llave desde el formulario.
-            </p>
+            <div className="empty-state">
+              <div className="icon-chip">
+                <IconCard width={20} height={20} />
+              </div>
+              <p className="empty-text">
+                Aún no tienes tarjetas registradas. Agrega tu primera llave desde el formulario.
+              </p>
+            </div>
           ) : (
             <div className="data-list">
-              {cards.map((card) => {
+              {cards.map((card, index) => {
                 const confirming = confirmDeleteUid === card.cardUid;
                 const deleting = deletingUid === card.cardUid;
 
                 return (
-                  <div key={card.cardUid} className="data-row">
+                  <div
+                    key={card.cardUid}
+                    className={`data-row list-enter${deleting ? ' is-removing' : ''}`}
+                    style={{ animationDelay: `${Math.min(index, 8) * 35}ms` }}
+                  >
                     <div className="row min-w-0" style={{ gap: 12, flex: 1 }}>
                       <div className="icon-chip accent">
                         <IconCard width={18} height={18} />
                       </div>
                       <div className="min-w-0">
-                        <div className="truncate" style={{ fontWeight: 600, fontSize: 14 }}>
-                          {card.label}
+                        <div className="row" style={{ gap: 8, flexWrap: 'nowrap' }}>
+                          <span className="truncate" style={{ fontWeight: 600, fontSize: 14 }}>
+                            {card.label}
+                          </span>
+                          {!card.active && <span className="badge badge-warn">Inactiva</span>}
                         </div>
                         <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
                           <span className="mono" translate="no">
@@ -255,7 +265,9 @@ export function RfidPage() {
                   {fieldErrors.cardUid}
                 </span>
               ) : (
-                <span className="field-hint">Código impreso o leído en la tarjeta RFID.</span>
+                <span className="field-hint">
+                  Código hexadecimal de la tarjeta, por ejemplo <span className="mono">80E7ECDB</span>.
+                </span>
               )}
             </div>
 
