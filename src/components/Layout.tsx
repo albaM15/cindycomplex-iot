@@ -8,16 +8,18 @@ import {
   IconCamera,
   IconCard,
   IconLogout,
+  IconShield,
   IconSliders,
   IconUser,
 } from './Icons';
 
-const navItems = [
-  { to: '/', label: 'Inicio', title: 'Inicio', icon: IconSliders, end: true },
-  { to: '/camera', label: 'Cámara', title: 'Cámara', icon: IconCamera },
-  { to: '/rfid', label: 'Tarjetas', title: 'Tarjetas de acceso', icon: IconCard },
-  { to: '/events', label: 'Actividad', title: 'Actividad', icon: IconActivity },
-  { to: '/profile', label: 'Perfil', title: 'Mi perfil', icon: IconUser },
+const baseNavItems = [
+  { to: '/', label: 'Inicio', title: 'Inicio', icon: IconSliders, end: true, adminOnly: false },
+  { to: '/camera', label: 'Cámara', title: 'Cámara', icon: IconCamera, end: false, adminOnly: false },
+  { to: '/rfid', label: 'Tarjetas', title: 'Tarjetas de acceso', icon: IconCard, end: false, adminOnly: false },
+  { to: '/events', label: 'Actividad', title: 'Actividad', icon: IconActivity, end: false, adminOnly: false },
+  { to: '/admin', label: 'Admin', title: 'Administración', icon: IconShield, end: false, adminOnly: true },
+  { to: '/profile', label: 'Perfil', title: 'Mi perfil', icon: IconUser, end: false, adminOnly: false },
 ];
 
 function liveStatus(state: MqttConnectionState): { text: string; short: string; dot: string } {
@@ -38,6 +40,12 @@ export function Layout() {
   const { session, mqttState, mqttDetail, events, logout } = useApp();
   const { pathname } = useLocation();
   const status = liveStatus(mqttState);
+  const navItems = baseNavItems.filter((item) => !item.adminOnly || session?.isAdmin);
+  const roleSubtitle = session?.isAdmin
+    ? session.department
+      ? `Admin · Dpto. ${session.department}`
+      : 'Administrador'
+    : `Dpto. ${session?.department || '—'}`;
   const alertCount = events.filter(
     (e) => e.severity === 'critical' && Date.now() - new Date(e.timestamp).getTime() < 3600_000
   ).length;
@@ -48,7 +56,7 @@ export function Layout() {
     );
     document.title = current ? `${current.title} · Smart Hotel` : 'Smart Hotel';
     window.scrollTo({ top: 0 });
-  }, [pathname]);
+  }, [pathname, session?.isAdmin]);
 
   return (
     <div className="app-shell">
@@ -65,7 +73,7 @@ export function Layout() {
             <div className="brand-title" translate="no">
               Smart&nbsp;Hotel
             </div>
-            <div className="brand-sub tabular">Dpto.&nbsp;{session?.department || '—'}</div>
+            <div className="brand-sub tabular">{roleSubtitle}</div>
           </div>
         </div>
 
@@ -111,7 +119,7 @@ export function Layout() {
             <div className="brand-title" style={{ fontSize: 14 }} translate="no">
               Smart&nbsp;Hotel
             </div>
-            <div className="brand-sub tabular">Dpto.&nbsp;{session?.department || '—'}</div>
+            <div className="brand-sub tabular">{roleSubtitle}</div>
           </div>
         </div>
 

@@ -1,3 +1,5 @@
+export type UserRole = 'admin' | 'resident';
+
 export interface AuthSession {
   idToken: string;
   accessToken: string;
@@ -5,6 +7,8 @@ export interface AuthSession {
   email: string;
   name?: string;
   department: string;
+  role: UserRole;
+  isAdmin: boolean;
   sub: string;
   exp: number;
 }
@@ -66,6 +70,8 @@ export interface UserProfile {
   name: string;
   email?: string;
   departmentId: string;
+  role?: UserRole;
+  isAdmin?: boolean;
   userId?: string;
   updatedAt?: string;
 }
@@ -74,14 +80,37 @@ export interface RfidCard {
   cardUid: string;
   label: string;
   departmentId?: string;
+  userId?: string;
+  userName?: string;
+  userEmail?: string;
   active: boolean;
   createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface AdminUser {
+  userId: string;
+  email: string;
+  name: string;
+  departmentId: string;
+  role: UserRole;
+  createdAt?: string;
+  updatedAt?: string;
+  cards: RfidCard[];
+}
+
+export interface EventPhoto {
+  camera: 'esp32' | 'rpi';
+  label: string;
+  key: string;
+  url: string;
 }
 
 export type EventSeverity = 'info' | 'warning' | 'critical';
 
 export interface BuildingEvent {
   id: string;
+  eventId?: string;
   type: string;
   title: string;
   message: string;
@@ -89,8 +118,17 @@ export interface BuildingEvent {
   departmentId?: string;
   severity: EventSeverity;
   source: 'http' | 'mqtt';
+  origin?: string;
   cardUid?: string;
+  cardLabel?: string;
   allowed?: boolean;
+  actorName?: string;
+  actorEmail?: string;
+  actorRole?: string;
+  userId?: string;
+  photos?: EventPhoto[];
+  esp32PhotoUrl?: string;
+  kvsPhotoUrl?: string;
 }
 
 export type MqttConnectionState =

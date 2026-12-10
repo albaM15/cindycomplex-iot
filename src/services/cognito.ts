@@ -60,6 +60,14 @@ function toAuthSession(cognitoSession: CognitoUserSession): AuthSession {
       ''
   );
 
+  const rawGroups = payload['cognito:groups'];
+  const groups = Array.isArray(rawGroups)
+    ? rawGroups.map((g) => String(g))
+    : typeof rawGroups === 'string'
+    ? rawGroups.split(/[\s,]+/).filter(Boolean)
+    : [];
+  const isAdmin = groups.includes('admin') || String(payload['role'] ?? '') === 'admin';
+
   return {
     idToken,
     accessToken,
@@ -67,6 +75,8 @@ function toAuthSession(cognitoSession: CognitoUserSession): AuthSession {
     email: String(payload['email'] ?? payload['cognito:username'] ?? ''),
     name: typeof payload['name'] === 'string' ? payload['name'] : undefined,
     department,
+    role: isAdmin ? 'admin' : 'resident',
+    isAdmin,
     sub: String(payload['sub'] ?? ''),
     exp: Number(payload['exp'] ?? Math.floor(Date.now() / 1000) + 3600),
   };
