@@ -5,6 +5,7 @@ import { LoginView } from './components/LoginView';
 import { ToastProvider } from './components/Toaster';
 import { IconBuilding } from './components/Icons';
 import { AppProvider, useApp } from './context/AppContext';
+import { AdminUsersPage } from './pages/AdminUsersPage';
 import { ControlPage } from './pages/ControlPage';
 import { EventsPage } from './pages/EventsPage';
 import { ProfilePage } from './pages/ProfilePage';
@@ -46,6 +47,10 @@ function AppRoutes() {
         />
         <Route path="/rfid" element={<RfidPage />} />
         <Route path="/events" element={<EventsPage />} />
+        <Route
+          path="/admin"
+          element={session.isAdmin ? <AdminUsersPage /> : <Navigate to="/" replace />}
+        />
         <Route path="/profile" element={<ProfilePage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>

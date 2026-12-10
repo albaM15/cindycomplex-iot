@@ -1,9 +1,11 @@
 import { config } from '../config';
 import type {
+  AdminUser,
   AuthSession,
   BuildingEvent,
   CameraSnapshot,
   CameraStreamResponse,
+  EventPhoto,
   EventSeverity,
   GarageAction,
   GarageState,
@@ -11,6 +13,7 @@ import type {
   RfidCard,
   SystemState,
   UserProfile,
+  UserRole,
 } from '../types';
 import { getFreshIdToken } from './cognito';
 
@@ -36,19 +39,19 @@ function friendlyMessage(status: number, serverMsg: string): string {
     case 0:
       return 'No hay conexión con el servidor. Revisa tu red e inténtalo de nuevo.';
     case 400:
-      return 'La solicitud no es válida. Revisa los datos e inténtalo otra vez.';
+      return serverMsg || 'La solicitud no es válida. Revisa los datos e inténtalo otra vez.';
     case 401:
       return 'Tu sesión expiró. Inicia sesión nuevamente.';
     case 403:
       return serverMsg.toLowerCase().includes('department')
         ? 'Tu cuenta aún no tiene un departamento asignado.'
-        : 'No tienes permiso para realizar esta acción.';
+        : serverMsg || 'No tienes permiso para realizar esta acción.';
     case 404:
-      return 'No encontramos el recurso solicitado.';
+      return serverMsg || 'No encontramos el recurso solicitado.';
     case 408:
       return 'El servidor tardó demasiado en responder.';
     case 409:
-      return 'La cochera ya está en movimiento. Detenla antes de cambiar de dirección.';
+      return serverMsg || 'Conflicto con el estado actual.';
     default:
       return status >= 500
         ? 'El servidor no pudo completar la acción. Inténtalo en unos segundos.'
@@ -252,8 +255,26 @@ function toRfidCard(obj: Json, fallbackDept?: string): RfidCard {
     cardUid: String(obj.cardUid ?? ''),
     label: String(obj.label ?? '').trim() || 'Sin nombre',
     departmentId: typeof obj.departmentId === 'string' ? obj.departmentId : fallbackDept,
+    userId: typeof obj.userId === 'string' ? obj.userId : undefined,
+    userName: typeof obj.userName === 'string' ? obj.userName : undefined,
+    userEmail: typeof obj.userEmail === 'string' ? obj.userEmail : undefined,
     active: obj.active === undefined ? true : toBool(obj.active),
     createdAt: typeof obj.createdAt === 'string' ? obj.createdAt : undefined,
+    updatedAt: typeof obj.updatedAt === 'string' ? obj.updatedAt : undefined,
+  };
+}
+
+function toAdminUser(obj: Json): AdminUser {
+  const rawCards = Array.isArray(obj.cards) ? obj.cards : [];
+  return {
+    userId: String(obj.userId ?? ''),
+    email: String(obj.email ?? ''),
+    name: String(obj.name ?? ''),
+    departmentId: String(obj.departmentId ?? ''),
+    role: obj.role === 'admin' ? 'admin' : 'resident',
+    createdAt: typeof obj.createdAt === 'string' ? obj.createdAt : undefined,
+    updatedAt: typeof obj.updatedAt === 'string' ? obj.updatedAt : undefined,
+    cards: rawCards.filter(isObject).map((c) => toRfidCard(c)),
   };
 }
 
@@ -275,43 +296,58 @@ const garageActionText: Record<string, string> = {
 function describeEvent(item: Json): { title: string; message: string; severity: EventSeverity } {
   const type = String(item.eventType ?? 'EVENT').toUpperCase();
   const dept = typeof item.departmentId === 'string' ? item.departmentId : '';
-  const deptText = dept && dept !== 'common' && dept !== 'unknown' ? ` · Dpto. ${dept}` : '';
+  const deptText = dept && dept !== 'common' && dept !== 'unknown' && dept !== 'admin' ? ` · Dpto. ${dept}` : '';
+  const actor =
+    (typeof item.actorName === 'string' && item.actorName) ||
+    (typeof item.residentName === 'string' && item.residentName) ||
+    (typeof item.actorEmail === 'string' && item.actorEmail) ||
+    '';
 
   switch (type) {
     case 'RFID_ACCESS': {
       const allowed = toBool(item.allowed);
-      const who = typeof item.residentName === 'string' && item.residentName ? item.residentName : '';
       const uid = typeof item.cardUid === 'string' ? item.cardUid : '';
       return allowed
         ? {
-            title: 'Acceso con tarjeta',
-            message: `${who ? `${who} ingresó` : 'Ingreso autorizado'}${deptText}`,
+            title: 'Acceso con tarjeta RFID',
+            message: `${actor ? `${actor} abrió la puerta` : 'Ingreso autorizado'}${deptText}${uid ? ` (${uid})` : ''}`,
             severity: 'info',
           }
         : {
-            title: 'Acceso denegado',
-            message: `Tarjeta no autorizada${uid ? ` (${uid})` : ''}`,
+            title: 'Acceso denegado (RFID)',
+            message: `Tarjeta no autorizada o inactiva${uid ? ` (${uid})` : ''}`,
             severity: 'critical',
           };
     }
     case 'LIGHT_CMD':
+    case 'LIGHT_LOCAL':
       return {
         title: 'Iluminación',
-        message: `Luz ${toBool(item.state) ? 'encendida' : 'apagada'} desde la app${deptText}`,
+        message: `${actor ? `${actor} ` : ''}${toBool(item.state) ? 'encendió' : 'apagó'} la luz${deptText}`,
         severity: 'info',
       };
-    case 'GARAGE_CMD': {
+    case 'GARAGE_CMD':
+    case 'GARAGE_LOCAL': {
       const action = String(item.action ?? '');
       return {
         title: 'Cochera',
-        message: `Orden para ${garageActionText[action] ?? action} la cochera`,
+        message: `${actor ? `${actor} envió orden para ` : 'Orden para '}${garageActionText[action] ?? action} la cochera${deptText}`,
         severity: action === 'stop' ? 'warning' : 'info',
       };
     }
     case 'DOOR_CMD':
-      return { title: 'Puerta principal', message: 'Apertura remota de la puerta', severity: 'info' };
+    case 'DOOR_LOCAL':
+      return {
+        title: 'Puerta principal',
+        message: `${actor ? `${actor} abrió` : 'Apertura remota de'} la puerta principal${deptText}`,
+        severity: 'info',
+      };
     case 'ALARM_CMD':
-      return { title: 'Alarma', message: 'Alarma silenciada desde la app', severity: 'warning' };
+      return {
+        title: 'Alarma silenciada',
+        message: `${actor ? `${actor} silenció` : 'Se silenció'} la alarma desde la app`,
+        severity: 'warning',
+      };
     case 'DOOR_FORCED':
       return {
         title: 'Puerta forzada',
@@ -320,6 +356,63 @@ function describeEvent(item: Json): { title: string; message: string; severity: 
       };
     case 'ALARM_CLEARED':
       return { title: 'Alarma desactivada', message: 'El edificio volvió a la normalidad', severity: 'info' };
+    case 'USER_CREATED': {
+      const targetName = typeof item.targetUserName === 'string' ? item.targetUserName : '';
+      const targetEmail = typeof item.targetUserEmail === 'string' ? item.targetUserEmail : '';
+      const targetRole = item.targetRole === 'admin' ? 'administrador' : 'residente';
+      const uid = typeof item.cardUid === 'string' ? item.cardUid : '';
+      return {
+        title: 'Cuenta creada',
+        message: `${actor || 'Admin'} creó la cuenta de ${targetName || targetEmail} (${targetRole})${deptText}${
+          uid ? ` · Tarjeta ${uid}` : ''
+        }`,
+        severity: 'info',
+      };
+    }
+    case 'USER_UPDATED': {
+      const targetName = typeof item.targetUserName === 'string' ? item.targetUserName : '';
+      const targetEmail = typeof item.targetUserEmail === 'string' ? item.targetUserEmail : '';
+      return {
+        title: 'Cuenta actualizada',
+        message: `${actor || 'Admin'} actualizó a ${targetName || targetEmail}${deptText}`,
+        severity: 'info',
+      };
+    }
+    case 'USER_DELETED': {
+      const targetName = typeof item.targetUserName === 'string' ? item.targetUserName : '';
+      const targetEmail = typeof item.targetUserEmail === 'string' ? item.targetUserEmail : '';
+      return {
+        title: 'Cuenta eliminada',
+        message: `${actor || 'Admin'} eliminó la cuenta de ${targetName || targetEmail}${deptText}`,
+        severity: 'warning',
+      };
+    }
+    case 'RFID_CARD_CREATED': {
+      const uid = typeof item.cardUid === 'string' ? item.cardUid : '';
+      const targetName = typeof item.targetUserName === 'string' ? item.targetUserName : '';
+      return {
+        title: 'Tarjeta RFID registrada',
+        message: `${actor || 'Admin'} registró la tarjeta ${uid}${targetName ? ` para ${targetName}` : ''}${deptText}`,
+        severity: 'info',
+      };
+    }
+    case 'RFID_CARD_UPDATED': {
+      const uid = typeof item.cardUid === 'string' ? item.cardUid : '';
+      const active = toBool(item.active);
+      return {
+        title: active ? 'Tarjeta RFID activada' : 'Tarjeta RFID desactivada',
+        message: `${actor || 'Admin'} ${active ? 'activó' : 'desactivó'} la tarjeta ${uid}${deptText}`,
+        severity: active ? 'info' : 'warning',
+      };
+    }
+    case 'RFID_CARD_DELETED': {
+      const uid = typeof item.cardUid === 'string' ? item.cardUid : '';
+      return {
+        title: 'Tarjeta RFID eliminada',
+        message: `${actor || 'Admin'} eliminó la tarjeta ${uid}${deptText}`,
+        severity: 'warning',
+      };
+    }
     default:
       return {
         title: type.replace(/_/g, ' ').toLowerCase().replace(/^\w/, (c) => c.toUpperCase()),
@@ -327,6 +420,23 @@ function describeEvent(item: Json): { title: string; message: string; severity: 
         severity: type.includes('ALARM') || type.includes('FORCED') ? 'critical' : 'info',
       };
   }
+}
+
+function normalizeEventPhotos(item: Json): EventPhoto[] {
+  const list = Array.isArray(item.photos) ? item.photos : [];
+  const photos: EventPhoto[] = [];
+  for (const raw of list) {
+    if (!isObject(raw)) continue;
+    const url = typeof raw.url === 'string' ? raw.url : '';
+    if (!url) continue;
+    photos.push({
+      camera: raw.camera === 'rpi' ? 'rpi' : 'esp32',
+      label: typeof raw.label === 'string' ? raw.label : raw.camera === 'rpi' ? 'Cámara entrada (RPi)' : 'ESP32-CAM',
+      key: typeof raw.key === 'string' ? raw.key : '',
+      url,
+    });
+  }
+  return photos;
 }
 
 export function normalizeEventItem(
@@ -340,9 +450,11 @@ export function normalizeEventItem(
       ? item.timestamp
       : receivedAt ?? new Date().toISOString();
   const { title, message, severity } = describeEvent(item);
+  const photos = normalizeEventPhotos(item);
 
   return {
-    id: `${source}:${type}:${timestamp}:${String(item.cardUid ?? item.action ?? '')}`,
+    id: `${source}:${type}:${timestamp}:${String(item.eventId ?? item.cardUid ?? item.action ?? '')}`,
+    eventId: typeof item.eventId === 'string' ? item.eventId : undefined,
     type,
     title,
     message,
@@ -350,8 +462,20 @@ export function normalizeEventItem(
     departmentId: typeof item.departmentId === 'string' ? item.departmentId : undefined,
     severity,
     source,
+    origin: typeof item.source === 'string' ? item.source : undefined,
     cardUid: typeof item.cardUid === 'string' ? item.cardUid : undefined,
+    cardLabel: typeof item.cardLabel === 'string' ? item.cardLabel : undefined,
     allowed: item.allowed === undefined ? undefined : toBool(item.allowed),
+    actorName:
+      (typeof item.actorName === 'string' && item.actorName) ||
+      (typeof item.residentName === 'string' && item.residentName) ||
+      undefined,
+    actorEmail: typeof item.actorEmail === 'string' ? item.actorEmail : undefined,
+    actorRole: typeof item.actorRole === 'string' ? item.actorRole : undefined,
+    userId: typeof item.userId === 'string' ? item.userId : undefined,
+    photos: photos.length > 0 ? photos : undefined,
+    esp32PhotoUrl: typeof item.esp32PhotoUrl === 'string' ? item.esp32PhotoUrl : undefined,
+    kvsPhotoUrl: typeof item.kvsPhotoUrl === 'string' ? item.kvsPhotoUrl : undefined,
   };
 }
 
@@ -382,8 +506,15 @@ export function mergeEvents(live: BuildingEvent[], stored: BuildingEvent[], limi
 
 function toProfile(data: Json, session: AuthSession): UserProfile {
   const profile = isObject(data.profile) ? data.profile : data;
+  const isAdmin =
+    data.isAdmin === true ||
+    data.role === 'admin' ||
+    profile.role === 'admin' ||
+    session.isAdmin;
   return {
-    name: typeof profile.name === 'string' ? profile.name : '',
+    name:
+      (typeof data.name === 'string' && data.name) ||
+      (typeof profile.name === 'string' ? profile.name : ''),
     email:
       typeof data.email === 'string'
         ? data.email
@@ -391,6 +522,8 @@ function toProfile(data: Json, session: AuthSession): UserProfile {
         ? profile.email
         : session.email,
     departmentId: String(data.departmentId ?? profile.departmentId ?? session.department ?? ''),
+    role: isAdmin ? 'admin' : 'resident',
+    isAdmin,
     userId: typeof data.userId === 'string' ? data.userId : session.sub,
     updatedAt: typeof profile.updatedAt === 'string' ? profile.updatedAt : undefined,
   };
@@ -408,8 +541,8 @@ export function createApiClient(session: AuthSession, onUnauthorized?: () => voi
       return normalizeShadowState(isObject(raw) ? raw : {}, session.department);
     },
 
-    async setLights(state: boolean): Promise<void> {
-      await post('/commands/lights', { state });
+    async setLights(state: boolean, departmentId?: string): Promise<void> {
+      await post('/commands/lights', departmentId ? { state, departmentId } : { state });
     },
 
     async sendGarageCommand(action: GarageAction): Promise<void> {
@@ -452,18 +585,75 @@ export function createApiClient(session: AuthSession, onUnauthorized?: () => voi
       return normalizeRfidCards(await call<unknown>('/rfid-cards'));
     },
 
-    async createRfidCard(cardUid: string, label: string): Promise<RfidCard> {
-      const uid = cardUid.trim().toUpperCase();
-      const data = await post('/rfid-cards', { cardUid: uid, label: label.trim() });
-      return toRfidCard(isObject(data) ? data : { cardUid: uid, label }, session.department);
+    async createRfidCard(payload: {
+      cardUid: string;
+      label: string;
+      departmentId: string;
+      userId?: string;
+      active?: boolean;
+    }): Promise<RfidCard> {
+      const uid = payload.cardUid.trim().toUpperCase().replace(/[\s:-]+/g, '');
+      const data = await post('/rfid-cards', {
+        cardUid: uid,
+        label: payload.label.trim(),
+        departmentId: payload.departmentId,
+        userId: payload.userId || undefined,
+        active: payload.active ?? true,
+      });
+      return toRfidCard(isObject(data) ? data : { cardUid: uid, label: payload.label }, payload.departmentId);
+    },
+
+    async updateRfidCard(
+      cardUid: string,
+      payload: { active?: boolean; label?: string; departmentId?: string; userId?: string | null }
+    ): Promise<RfidCard> {
+      const data = await call<Json>(`/rfid-cards/${encodeURIComponent(cardUid)}`, {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      });
+      return toRfidCard(isObject(data) ? data : { cardUid });
     },
 
     async deleteRfidCard(cardUid: string): Promise<void> {
       await call(`/rfid-cards/${encodeURIComponent(cardUid)}`, { method: 'DELETE' });
     },
 
-    async getEvents(): Promise<BuildingEvent[]> {
-      return normalizeEvents(await call<unknown>('/events'));
+    async getAdminUsers(): Promise<AdminUser[]> {
+      const raw = await call<Json>('/admin/users');
+      const list = Array.isArray(raw?.users) ? raw.users : [];
+      return list.filter(isObject).map(toAdminUser);
+    },
+
+    async createAdminUser(payload: {
+      email: string;
+      name: string;
+      password: string;
+      departmentId: string;
+      role: UserRole;
+      cardUid?: string;
+      cardLabel?: string;
+    }): Promise<AdminUser> {
+      const data = await post('/admin/users', payload);
+      return toAdminUser(isObject(data) ? data : {});
+    },
+
+    async updateAdminUser(
+      userId: string,
+      payload: { name: string; departmentId: string; role: UserRole }
+    ): Promise<AdminUser> {
+      const data = await call<Json>(`/admin/users/${encodeURIComponent(userId)}`, {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      });
+      return toAdminUser(isObject(data) ? data : {});
+    },
+
+    async deleteAdminUser(userId: string): Promise<void> {
+      await call(`/admin/users/${encodeURIComponent(userId)}`, { method: 'DELETE' });
+    },
+
+    async getEvents(limit = 100): Promise<BuildingEvent[]> {
+      return normalizeEvents(await call<unknown>(`/events?limit=${limit}`));
     },
   };
 }

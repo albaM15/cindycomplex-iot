@@ -87,19 +87,22 @@ export function ControlPage() {
     }
   };
 
-  const handleToggleLight = async () => {
-    const previous = lightOn;
-    const next = !lightOn;
-    setOptimisticLight(next);
-    setBusyKey('lights');
+  const handleToggleLight = async (targetDepartment?: string) => {
+    const dept = targetDepartment || session.department;
+    if (!dept) return;
+    const previous = buildingState?.lights[dept] ?? false;
+    const next = !previous;
+    const key = `lights-${dept}`;
+    setOptimisticLight(next, dept);
+    setBusyKey(key);
     try {
-      await api.setLights(next);
+      await api.setLights(next, targetDepartment);
       toast.success(next ? 'Luz encendida' : 'Luz apagada', {
-        description: `Departamento ${session.department}`,
+        description: `Departamento ${dept}`,
       });
       window.setTimeout(() => void refreshBuildingState(), 1500);
     } catch (err) {
-      setOptimisticLight(previous);
+      setOptimisticLight(previous, dept);
       toast.error('No pudimos cambiar la luz', {
         description: err instanceof Error ? err.message : undefined,
       });
@@ -121,7 +124,9 @@ export function ControlPage() {
     <div className="stack-6">
       <div className="page-header">
         <div>
-          <div className="page-eyebrow tabular">Departamento&nbsp;{session.department || '—'}</div>
+          <div className="page-eyebrow tabular">
+            {session.isAdmin ? 'Panel de administración' : `Departamento ${session.department || '—'}`}
+          </div>
           <h1 className="page-title">
             {session.name ? `Hola, ${session.name.split(' ')[0]}` : 'Tu departamento'}
           </h1>
@@ -240,52 +245,94 @@ export function ControlPage() {
         <div className="grid-asymmetric">
           <div className="stack-4">
             <div className="grid-controls">
-              <article className={`card card-interactive light-card${lightOn ? ' is-on' : ''}`}>
-                <div className="card-header">
-                  <div className="row" style={{ gap: 12 }}>
-                    <div className={`icon-chip ${lightOn ? 'warm' : ''}`}>
-                      <IconBulb width={20} height={20} />
-                    </div>
-                    <div>
-                      <h2 className="card-title">Iluminación</h2>
-                      <p className="card-desc">Dpto.&nbsp;{session.department || '—'}</p>
+              {session.isAdmin ? (
+                <article className="card card-interactive">
+                  <div className="card-header">
+                    <div className="row" style={{ gap: 12 }}>
+                      <div className="icon-chip warm">
+                        <IconBulb width={20} height={20} />
+                      </div>
+                      <div>
+                        <h2 className="card-title">Iluminación del edificio</h2>
+                        <p className="card-desc">Control de todos los departamentos</p>
+                      </div>
                     </div>
                   </div>
-                  <span className={`badge ${lightPending ? 'badge-accent' : lightOn ? 'badge-warm' : ''}`}>
-                    {lightPending ? (
-                      <>
-                        <span className="spinner spinner-xs" aria-hidden="true" />
-                        Sincronizando
-                      </>
-                    ) : lightOn ? (
-                      'Encendida'
-                    ) : (
-                      'Apagada'
-                    )}
-                  </span>
-                </div>
+                  <div className="stack-3">
+                    {(['201', '301', '401'] as const).map((dept) => {
+                      const on = buildingState?.lights[dept] ?? false;
+                      const busy = busyKey === `lights-${dept}`;
+                      return (
+                        <button
+                          key={dept}
+                          type="button"
+                          role="switch"
+                          aria-checked={on}
+                          className="light-toggle"
+                          style={{ padding: '10px 14px' }}
+                          disabled={busy}
+                          onClick={() => void handleToggleLight(dept)}
+                        >
+                          <span className="light-toggle-text">
+                            <strong>Dpto. {dept}</strong>
+                            <span>{on ? 'Encendida' : 'Apagada'}</span>
+                          </span>
+                          <span className="switch-btn" aria-hidden="true" data-on={on}>
+                            <span className="switch-thumb" />
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </article>
+              ) : (
+                <article className={`card card-interactive light-card${lightOn ? ' is-on' : ''}`}>
+                  <div className="card-header">
+                    <div className="row" style={{ gap: 12 }}>
+                      <div className={`icon-chip ${lightOn ? 'warm' : ''}`}>
+                        <IconBulb width={20} height={20} />
+                      </div>
+                      <div>
+                        <h2 className="card-title">Iluminación</h2>
+                        <p className="card-desc">Dpto.&nbsp;{session.department || '—'}</p>
+                      </div>
+                    </div>
+                    <span className={`badge ${lightPending ? 'badge-accent' : lightOn ? 'badge-warm' : ''}`}>
+                      {lightPending ? (
+                        <>
+                          <span className="spinner spinner-xs" aria-hidden="true" />
+                          Sincronizando
+                        </>
+                      ) : lightOn ? (
+                        'Encendida'
+                      ) : (
+                        'Apagada'
+                      )}
+                    </span>
+                  </div>
 
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={lightOn}
-                  aria-label="Luz principal del departamento"
-                  className="light-toggle"
-                  disabled={busyKey === 'lights'}
-                  onClick={() => void handleToggleLight()}
-                >
-                  <span className="light-orb" aria-hidden="true">
-                    <IconBulb width={26} height={26} />
-                  </span>
-                  <span className="light-toggle-text">
-                    <strong>Luz principal</strong>
-                    <span>Toca para {lightOn ? 'apagar' : 'encender'}</span>
-                  </span>
-                  <span className="switch-btn" aria-hidden="true" data-on={lightOn}>
-                    <span className="switch-thumb" />
-                  </span>
-                </button>
-              </article>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={lightOn}
+                    aria-label="Luz principal del departamento"
+                    className="light-toggle"
+                    disabled={busyKey === `lights-${session.department}`}
+                    onClick={() => void handleToggleLight()}
+                  >
+                    <span className="light-orb" aria-hidden="true">
+                      <IconBulb width={26} height={26} />
+                    </span>
+                    <span className="light-toggle-text">
+                      <strong>Luz principal</strong>
+                      <span>Toca para {lightOn ? 'apagar' : 'encender'}</span>
+                    </span>
+                    <span className="switch-btn" aria-hidden="true" data-on={lightOn}>
+                      <span className="switch-thumb" />
+                    </span>
+                  </button>
+                </article>
+              )}
 
               <article className={`card card-interactive${doorOpen ? ' door-open' : ''}`}>
                 <div className="card-header">

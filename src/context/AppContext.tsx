@@ -38,7 +38,7 @@ interface AppContextValue {
   buildingState: NormalizedBuildingState | null;
   stateLoading: boolean;
   stateError: string;
-  setOptimisticLight: (on: boolean) => void;
+  setOptimisticLight: (on: boolean, departmentId?: string) => void;
   refreshBuildingState: () => Promise<void>;
   mqttState: MqttConnectionState;
   mqttDetail: string;
@@ -123,22 +123,41 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [session, handleUnauthorized]
   );
 
-  // Users created before the PreTokenGeneration trigger may lack the claim
+  // Sync role, department, and name from /me on sign-in
   useEffect(() => {
-    if (!api || !session || session.department) return;
+    if (!api || !session) return;
     let cancelled = false;
     api
       .getMe()
       .then((me) => {
-        if (!cancelled && me.departmentId) {
-          setSession((prev) => (prev ? { ...prev, department: me.departmentId } : prev));
+        if (cancelled) return;
+        const nextDept = me.departmentId || session.department;
+        const nextAdmin = Boolean(me.isAdmin || session.isAdmin);
+        const nextRole = nextAdmin ? 'admin' : 'resident';
+        const nextName = me.name || session.name;
+        if (
+          nextDept !== session.department ||
+          nextAdmin !== session.isAdmin ||
+          nextName !== session.name
+        ) {
+          setSession((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  department: nextDept,
+                  role: nextRole,
+                  isAdmin: nextAdmin,
+                  name: nextName,
+                }
+              : prev
+          );
         }
       })
       .catch(() => undefined);
     return () => {
       cancelled = true;
     };
-  }, [api, session]);
+  }, [api, session?.sub]);
 
   const refreshBuildingState = useCallback(async () => {
     if (!api || !session) return;
@@ -179,21 +198,23 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [api]);
 
   const setOptimisticLight = useCallback(
-    (on: boolean) => {
+    (on: boolean, targetDepartment?: string) => {
       if (!session) return;
+      const dept = targetDepartment || session.department;
+      if (!dept) return;
       setBuildingState((prev) => {
         if (!prev) return prev;
-        const lights = { ...prev.lights, [session.department]: on };
+        const lights = { ...prev.lights, [dept]: on };
         const desiredLights =
           typeof prev.desired.lights === 'object' && prev.desired.lights !== null
             ? (prev.desired.lights as Record<string, unknown>)
             : {};
         return {
           ...prev,
-          lightOn: on,
-          lightPending: true,
+          lightOn: dept === session.department ? on : prev.lightOn,
+          lightPending: dept === session.department ? true : prev.lightPending,
           lights,
-          desired: { ...prev.desired, lights: { ...desiredLights, [session.department]: on } },
+          desired: { ...prev.desired, lights: { ...desiredLights, [dept]: on } },
         };
       });
     },
