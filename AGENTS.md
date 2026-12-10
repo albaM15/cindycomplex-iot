@@ -7,9 +7,9 @@ Trabaja integrada con el repositorio de hardware, infraestructura y backend (`de
 ## 2. Roles y Permisos (RBAC)
 - **Administrador (`role: "admin"` / grupo Cognito `admin`)**:
   - Único autorizado para crear, editar y eliminar cuentas de usuarios (`/admin`) y asignarles departamento (`201`, `301`, `401`) y tarjetas RFID.
-  - Gestión completa de la base de datos de tarjetas RFID (`/rfid`): agregar, asignar a usuario/dpto., **activar/desactivar** (sincronizado automáticamente con el ESP32) y eliminar.
+  - Gestión completa de la base de datos de tarjetas RFID (`/rfid`): agregar, asignar a usuario/dpto., **activar/desactivar** (sincronizado automáticamente con el ESP32 vía Named Shadow `rfid`) y eliminar.
   - Control de iluminación de **todos los departamentos** (`201`, `301`, `401`) desde Inicio (`/`), además de puerta, cochera y alarma.
-  - Acceso al registro de auditoría completo (`/events`): todos los eventos del edificio (puerta, RFID, cochera, luces, alarma y creación/edición/borrado de cuentas y tarjetas) con usuario responsable, hora exacta y visor de fotos de **ESP32-CAM** y **Raspberry Pi (KVS)**.
+  - Acceso al registro de auditoría completo (`/events`): todos los eventos del edificio (puerta, RFID, cochera, luces, alarma y creación/edición/borrado de cuentas y tarjetas) con usuario responsable, hora exacta y visor lightbox de fotos de **ESP32-CAM** y **Raspberry Pi (KVS)**.
 - **Residente (`role: "resident"`)**:
   - Control de la luz de su departamento asignado, puerta principal, cochera, alarma y cámara en vivo.
   - Vista de **solo lectura** de sus tarjetas RFID asignadas (`/rfid`).
@@ -17,23 +17,24 @@ Trabaja integrada con el repositorio de hardware, infraestructura y backend (`de
 
 ## 3. Stack y Canales de Comunicación con AWS
 - **Autenticación (`src/services/cognito.ts`)**:
-  - **Amazon Cognito User Pool** (`AllowAdminCreateUserOnly: true`, sin auto-registro público; flujos `ALLOW_USER_SRP_AUTH` y `ALLOW_REFRESH_TOKEN_AUTH`). El `idToken` incluye los claims `role`, `department`, `name` y `cognito:groups`.
+  - **Amazon Cognito User Pool** (`AllowAdminCreateUserOnly: true`, sin auto-registro público; flujos `ALLOW_USER_SRP_AUTH` y `ALLOW_REFRESH_TOKEN_AUTH`, soporte `NEW_PASSWORD_REQUIRED`). El `idToken` incluye los claims `role`, `department`, `name` y `cognito:groups` inyectados por `PreTokenGeneration`.
   - **Amazon Cognito Identity Pool** (`@aws-sdk/client-cognito-identity`): intercambia el `idToken` por credenciales AWS temporales para abrir el canal MQTT over WSS.
 - **Canal HTTPS REST (`src/services/api.ts`)**:
   - Consume Amazon API Gateway HTTP API v2 enviando `Authorization: Bearer <idToken>` con refresco automático de sesión si el token vence o responde `401`.
   - Endpoints utilizados:
-    - Control y estado: `GET /state`, `POST /commands/lights` (con `departmentId` opcional para admin), `POST /commands/garage`, `POST /commands/door`, `POST /commands/alarm`.
+    - Control y estado: `GET /state`, `POST /commands/lights` (con `departmentId` opcional para admin), `POST /commands/garage` (manejo de `409 Conflict` si está en movimiento), `POST /commands/door`, `POST /commands/alarm`.
     - Cámara: `GET /camera/stream`, `GET /camera/snapshots`.
     - Perfil y tiempo real: `GET /me`, `PUT /me`, `POST /iot/attach-policy`.
     - Administración (solo admin): `GET/POST /admin/users`, `PUT/DELETE /admin/users/{userId}`, `POST /rfid-cards`, `PUT/DELETE /rfid-cards/{cardUid}`.
     - Consultas: `GET /rfid-cards`, `GET /events`.
 - **Canal Tiempo Real — MQTT over WSS (`src/services/mqtt.ts` + `src/services/sigv4.ts`)**:
-  - Invoca `POST /iot/attach-policy` antes de conectar el WebSocket firmado con AWS SigV4 (`iotdevicegateway`).
-  - **Modo solo lectura**: se suscribe a `building/<env>/events`, `building/<env>/telemetry` y `building/<env>/camera/status`. Todas las acciones físicas pasan por la API HTTP.
-  - Polling HTTP de respaldo automático cuando MQTT no está conectado.
+  - **Paso obligatorio antes de conectar**: invocar `POST /iot/attach-policy` con el `idToken` para asociar `MobileIoTPolicy` al `IdentityId` del usuario en AWS IoT Core (sin esto, AWS cierra el WebSocket al conectar).
+  - Firma la URL `wss://<iot-endpoint>:443/mqtt` con **AWS SigV4** (`AWS4-HMAC-SHA256`, servicio `iotdevicegateway`, `X-Amz-Security-Token` anexado después de firmar) usando Web Crypto API.
+  - **Modo solo lectura**: se suscribe a `building/<env>/events`, `building/<env>/telemetry` y `building/<env>/camera/status`. **Nunca publica comandos por MQTT**; todas las acciones físicas pasan por la API HTTP.
+  - Si el canal MQTT no está conectado, `AppContext.tsx` activa polling HTTP de respaldo (`GET /state` cada 10 s y `GET /events` cada 30 s).
 - **Video y Capturas (`src/pages/CameraPage.tsx` + `src/pages/EventsPage.tsx`)**:
-  - Video en vivo HLS desde Kinesis Video Streams (`hls.js`) con renovación automática antes de expirar.
-  - Galería de capturas de ESP32-CAM y fotos adjuntas por evento (ESP32-CAM + fotograma KVS de Raspberry Pi) con visor lightbox en `EventsPage.tsx`.
+  - Video en vivo desde Amazon Kinesis Video Streams (`.m3u8`) reproducido con `hls.js`, con renovación automática 15 s antes de los 300 s de expiración.
+  - Galería de las últimas 20 capturas JPEG de la ESP32-CAM y fotos adjuntas por evento (ESP32-CAM + fotograma KVS de Raspberry Pi) obtenidas mediante *Presigned URLs* de S3 (300 s).
 
 ## 4. Estructura del Proyecto
 ```text
@@ -74,5 +75,5 @@ aws cloudfront create-invalidation --distribution-id E1XPZ6NHFE4QY5 --paths '/*'
 
 ## 6. Convenciones de Trabajo
 - **Ramas**: base principal de integración `dev` (`origin/dev`); crear ramas descriptivas (`feat/...`, `fix/...`, `docs/...`) y abrir PR hacia `dev`.
-- **Idioma**: textos de interfaz en español; comentarios y mensajes técnicos internos en código en inglés, concisos y sin relleno.
+- **Idioma**: textos de interfaz orientados al usuario en español; comentarios y mensajes técnicos internos en código en inglés, concisos y sin relleno.
 - **Verificación**: ejecutar siempre `npm run build` (`tsc -b && vite build`) antes de hacer commit o desplegar a S3.

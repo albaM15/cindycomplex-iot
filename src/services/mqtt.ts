@@ -13,6 +13,27 @@ export interface MqttConnectionHandle {
   disconnect: () => void;
 }
 
+async function attachIoTPolicy(idToken: string): Promise<void> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), config.requestTimeoutMs);
+
+  try {
+    const response = await fetch(`${config.apiUrl}/iot/attach-policy`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${idToken}`,
+      },
+      signal: controller.signal,
+    });
+
+    if (!response.ok) {
+      throw new Error(`No se pudo autorizar la política IoT (HTTP ${response.status}).`);
+    }
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
 /**
  * Connects to AWS IoT Core MQTT over WSS (port 443) using SigV4 temporary credentials.
  * Strictly read-only: subscribes to events, telemetry, and camera/status; never publishes.
@@ -32,6 +53,7 @@ export function connectAwsIoTMqtt(
   let disposed = false;
   let client: MqttClient | null = null;
   let reconnectTimer: number | null = null;
+  let policyAttached = false;
 
   const clearTimer = () => {
     if (reconnectTimer !== null) {
@@ -46,6 +68,12 @@ export function connectAwsIoTMqtt(
 
     try {
       const token = isReconnect ? await getFreshIdToken().catch(() => initialIdToken) : initialIdToken;
+      if (!policyAttached) {
+        await attachIoTPolicy(token);
+        policyAttached = true;
+      }
+      if (disposed) return;
+
       const credentials = await getTemporaryAwsCredentials(token);
       if (disposed) return;
 
